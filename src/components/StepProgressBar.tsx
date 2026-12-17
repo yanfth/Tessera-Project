@@ -2,7 +2,7 @@
 'use client';
 
 import React from 'react';
-import { Camera, Image as ImageIcon, Layers, Check } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { PhotoboothStep } from '@/types/photobooth';
 
 interface StepProgressBarProps {
@@ -12,10 +12,10 @@ interface StepProgressBarProps {
   canNavigateToFrame: boolean;
 }
 
-const STEPS: { key: PhotoboothStep; label: string; icon: React.ElementType }[] = [
-  { key: 'capture', label: '1. Ambil 6 Foto', icon: Camera },
-  { key: 'review', label: '2. Review & Ganti Foto', icon: ImageIcon },
-  { key: 'frame', label: '3. Pemilihan Frame', icon: Layers },
+const STEPS: { key: PhotoboothStep; stepNum: number; label: string; shortLabel: string }[] = [
+  { key: 'capture', stepNum: 1, label: 'Ambil 6 Foto', shortLabel: 'Ambil Foto' },
+  { key: 'review', stepNum: 2, label: 'Review & Foto Ulang', shortLabel: 'Review' },
+  { key: 'frame', stepNum: 3, label: 'Pilih Frame & Download', shortLabel: 'Pilih Frame' },
 ];
 
 export default function StepProgressBar({
@@ -45,63 +45,57 @@ export default function StepProgressBar({
   };
 
   return (
-    <nav className="max-w-2xl mx-auto mb-8 px-4" aria-label="Progress">
-      <ol className="flex items-center justify-between w-full">
+    <nav aria-label="Tahapan Photobooth" className="flex items-center justify-center">
+      <ol className="inline-flex items-center gap-1 sm:gap-1.5 bg-slate-100/90 border border-violet-100/90 p-1.5 rounded-full shadow-inner">
         {STEPS.map((step, idx) => {
-          const Icon = step.icon;
           const isCompleted = idx < currentIndex;
           const isCurrent = idx === currentIndex;
           const isClickable = isStepAccessible(step.key);
 
           return (
-            <li key={step.key} className="flex-1 relative flex items-center">
-              {/* Connector line */}
+            <React.Fragment key={step.key}>
               {idx > 0 && (
-                <div
-                  className={`absolute left-0 right-1/2 top-1/2 -translate-y-1/2 h-0.5 -z-10 transition-colors duration-300 ${
-                    idx <= currentIndex ? 'bg-sky-500' : 'bg-slate-800'
+                <span
+                  aria-hidden="true"
+                  className={`hidden sm:inline-block w-1.5 h-1.5 rounded-full mx-0.5 transition-colors ${
+                    idx <= currentIndex ? 'bg-violet-400' : 'bg-slate-300'
                   }`}
-                  style={{ right: '50%', left: '-50%' }}
                 />
               )}
 
-              <button
-                type="button"
-                disabled={!isClickable}
-                onClick={() => isClickable && onStepClick?.(step.key)}
-                className={`group mx-auto flex flex-col items-center gap-2 focus:outline-none transition ${
-                  isClickable ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
-                }`}
-              >
-                <div
-                  className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-xs transition-all duration-300 border-2 ${
-                    isCompleted
-                      ? 'bg-sky-500 border-sky-400 text-slate-950 shadow-md shadow-sky-500/20'
-                      : isCurrent
-                      ? 'bg-sky-500/20 border-sky-400 text-sky-300 ring-4 ring-sky-500/20'
-                      : 'bg-slate-900 border-slate-700 text-slate-500'
-                  }`}
-                >
-                  {isCompleted ? <Check className="w-4 h-4 stroke-[3]" /> : <Icon className="w-4 h-4" />}
-                </div>
-
-                <span
-                  className={`text-xs font-semibold whitespace-nowrap transition-colors ${
+              <li>
+                <button
+                  type="button"
+                  disabled={!isClickable}
+                  onClick={() => isClickable && onStepClick?.(step.key)}
+                  className={`flex items-center gap-2 px-3 sm:px-4 py-1.5 rounded-full text-xs font-bold transition-all duration-200 ${
                     isCurrent
-                      ? 'text-sky-400'
+                      ? 'bg-white text-violet-700 shadow-sm border border-violet-200/80 ring-2 ring-violet-500/10'
                       : isCompleted
-                      ? 'text-slate-200'
-                      : 'text-slate-500'
-                  }`}
+                      ? 'text-slate-700 hover:bg-white/60 hover:text-violet-700'
+                      : 'text-slate-400'
+                  } ${isClickable ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'}`}
                 >
-                  {step.label}
-                </span>
-              </button>
-            </li>
+                  <span
+                    className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-extrabold transition-all ${
+                      isCompleted
+                        ? 'bg-emerald-500 text-white shadow-xs'
+                        : isCurrent
+                        ? 'bg-gradient-to-br from-violet-600 to-fuchsia-500 text-white shadow-xs'
+                        : 'bg-slate-200/80 text-slate-500'
+                    }`}
+                  >
+                    {isCompleted ? <Check className="w-3 h-3 stroke-[3]" /> : step.stepNum}
+                  </span>
+
+                  <span className="hidden md:inline whitespace-nowrap">{step.label}</span>
+                  <span className="md:hidden whitespace-nowrap">{step.shortLabel}</span>
+                </button>
+              </li>
+            </React.Fragment>
           );
         })}
       </ol>
     </nav>
   );
 }
-

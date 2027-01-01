@@ -1,10 +1,10 @@
 // src/app/page.tsx
 'use client';
 
-import React, { useState } from 'react';
-import { Camera, Cloud, Heart, Sparkles } from 'lucide-react';
+import React, { useState, useCallback } from 'react';
+import { Cloud } from 'lucide-react';
 import { FRAME_TEMPLATES, FrameTemplate } from '@/config/frameConfig';
-import { CapturedPhoto, PhotoboothStep } from '@/types/photobooth';
+import { CapturedPhoto, PhotoboothStep, UploadedDriveFile } from '@/types/photobooth';
 import StepProgressBar from '@/components/StepProgressBar';
 import CameraCaptureStep from '@/components/CameraCaptureStep';
 import PhotoReviewStep from '@/components/PhotoReviewStep';
@@ -26,7 +26,10 @@ export default function HexaCanvasBooth() {
   // Cloud Upload States (Google Drive)
   const [uploadStatus, setUploadStatus] = useState<'idle' | 'uploading' | 'success' | 'error'>('idle');
   const [uploadMessage, setUploadMessage] = useState<string>('');
+  const [driveFolderId, setDriveFolderId] = useState<string | null>(null);
   const [driveFolderLink, setDriveFolderLink] = useState<string | null>(null);
+  const [uploadedFinalFrame, setUploadedFinalFrame] = useState<UploadedDriveFile | null>(null);
+  const [isUploadingFinalFrame, setIsUploadingFinalFrame] = useState<boolean>(false);
 
   // Upload 6 Foto Mentah ke Backend Google Drive API
   const uploadRawPhotosToDrive = async (completedPhotos: (CapturedPhoto | null)[]) => {
@@ -35,7 +38,9 @@ export default function HexaCanvasBooth() {
 
     setUploadStatus('uploading');
     setUploadMessage('Mengunggah 6 foto mentah ke Google Drive...');
+    setDriveFolderId(null);
     setDriveFolderLink(null);
+    setUploadedFinalFrame(null);
 
     try {
       const formData = new FormData();
@@ -64,10 +69,9 @@ export default function HexaCanvasBooth() {
       }
 
       setUploadStatus('success');
-      setUploadMessage('6 foto mentah (RAW) resolusi penuh berhasil diarsipkan ke Google Drive!');
-      if (result.folderLink) {
-        setDriveFolderLink(result.folderLink);
-      }
+      setUploadMessage('6 foto mentah (RAW) berhasil diarsipkan & siap di-scan via QR Code!');
+      if (result.folderId) setDriveFolderId(result.folderId);
+      if (result.folderLink) setDriveFolderLink(result.folderLink);
     } catch (error: unknown) {
       console.warn('Google Drive Upload Status:', error);
       setUploadStatus('error');
@@ -76,6 +80,60 @@ export default function HexaCanvasBooth() {
       );
     }
   };
+
+  // Upload Hasil Frame 4R Final ke Folder Sesi Google Drive yang Sama
+  const uploadFinalFrameToDrive = useCallback(
+    async (frameBlob: Blob): Promise<UploadedDriveFile | null> => {
+      setIsUploadingFinalFrame(true);
+      try {
+        const formData = new FormData();
+        const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        formData.append('sessionName', `TesseraSession_${timestamp}`);
+        if (driveFolderId) {
+          formData.append('folderId', driveFolderId);
+        }
+        formData.append('finalFrame', frameBlob, `Tessera_Frame_${timestamp}.jpg`);
+
+        const response = await fetch('/api/upload-drive', {
+          method: 'POST',
+          body: formData,
+        });
+
+        const result = await response.json();
+
+        if (!response.ok || !result.success) {
+          if (result?.isPlaceholder) {
+            setUploadStatus('idle');
+            setUploadMessage(
+              'Kredensial Google Drive di .env.local belum diisi atau masih template.'
+            );
+            return null;
+          }
+          throw new Error(result.error || 'Gagal mengunggah hasil frame ke Google Drive');
+        }
+
+        if (result.folderId) setDriveFolderId(result.folderId);
+        if (result.folderLink) setDriveFolderLink(result.folderLink);
+        if (result.finalFrameFile) {
+          setUploadedFinalFrame(result.finalFrameFile);
+          return result.finalFrameFile as UploadedDriveFile;
+        }
+        return null;
+      } catch (error) {
+        console.warn('Gagal mengunggah frame final ke Drive:', error);
+        setUploadStatus('error');
+        setUploadMessage(
+          error instanceof Error
+            ? error.message
+            : 'Gagal mengunggah hasil frame ke Google Drive.'
+        );
+        return null;
+      } finally {
+        setIsUploadingFinalFrame(false);
+      }
+    },
+    [driveFolderId]
+  );
 
   // 1. Handler Setelah Selesai Sesi 6 Foto Kamera -> Pindah ke Halaman Review
   const handleCaptureComplete = (capturedPhotos: CapturedPhoto[]) => {
@@ -126,6 +184,7 @@ export default function HexaCanvasBooth() {
     if (!file) return;
     const url = URL.createObjectURL(file);
     setCustomOverlayUrl(url);
+    setUploadedFinalFrame(null);
   };
 
   // 7. Handler Mulai Sesi Baru / Reset Total
@@ -134,7 +193,9 @@ export default function HexaCanvasBooth() {
     setRetakeSlotIndex(null);
     setUploadStatus('idle');
     setUploadMessage('');
+    setDriveFolderId(null);
     setDriveFolderLink(null);
+    setUploadedFinalFrame(null);
     setStep('capture');
   };
 
@@ -142,83 +203,50 @@ export default function HexaCanvasBooth() {
   const has6Photos = completedCount === 6;
 
   return (
-    <div className="relative min-h-screen flex flex-col justify-between text-slate-900 overflow-x-hidden">
-      {/* Ambient Pastel Background Glows */}
-      <div className="pointer-events-none fixed inset-0 overflow-hidden -z-10">
-        <div className="absolute -top-32 -left-32 w-[480px] h-[480px] rounded-full bg-violet-200/45 blur-3xl" />
-        <div className="absolute top-1/4 -right-32 w-[420px] h-[420px] rounded-full bg-pink-200/40 blur-3xl" />
-        <div className="absolute -bottom-32 left-1/3 w-[520px] h-[520px] rounded-full bg-fuchsia-100/50 blur-3xl" />
-      </div>
-
-      {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-40 w-full bg-white/85 backdrop-blur-xl border-b border-violet-100/90 shadow-[0_4px_25px_rgba(109,40,217,0.04)]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-18 flex items-center justify-between gap-4">
-          {/* Brand Logo */}
-          <div className="flex items-center gap-3 shrink-0">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-violet-600 via-fuchsia-500 to-pink-500 flex items-center justify-center text-white shadow-md shadow-violet-500/25">
-              <Camera className="w-5 h-5" />
-            </div>
-            <div>
-              <h1 className="text-base sm:text-lg font-black tracking-tight text-slate-900 leading-none">
-                Tessera Studio
-              </h1>
-              <p className="text-[10px] font-extrabold tracking-widest uppercase text-fuchsia-600 mt-1">
-                Photobooth Web System
-              </p>
-            </div>
+    <div className="min-h-screen flex flex-col justify-between bg-[#f5f8fc] text-slate-900">
+      {/* Top Bar */}
+      <header className="sticky top-0 z-40 w-full bg-white border-b border-slate-200/80">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <span className="text-lg sm:text-xl font-black tracking-tight text-[#0b4bb3] uppercase">
+              TESSERA STUDIO
+            </span>
           </div>
 
-          {/* Center Step Progress Bar (Desktop & Tablet) */}
-          <div className="hidden lg:block">
-            <StepProgressBar
-              currentStep={step}
-              onStepClick={(targetStep) => {
-                setRetakeSlotIndex(null);
-                setStep(targetStep);
-              }}
-              canNavigateToReview={has6Photos}
-              canNavigateToFrame={has6Photos}
-            />
-          </div>
-
-          {/* Right Status Badges */}
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200/80 text-[11px] font-extrabold text-emerald-700">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+          <div className="flex items-center gap-3">
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#eef4ff] text-[#0b4bb3] text-[11px] font-extrabold">
+              <Cloud className="w-3.5 h-3.5" />
               <span>
-                {step === 'capture' && retakeSlotIndex !== null
-                  ? `RETAKE #${retakeSlotIndex + 1}`
-                  : 'CAMERA LIVE'}
+                {uploadStatus === 'uploading' || isUploadingFinalFrame
+                  ? 'Syncing...'
+                  : uploadStatus === 'success'
+                  ? 'Drive Synced'
+                  : 'Cloud Ready'}
               </span>
-            </div>
+            </span>
 
-            <div className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-100 border border-slate-200/80 text-[11px] font-bold text-slate-600">
-              <Cloud className="w-3.5 h-3.5 text-violet-600" />
-              <span>Sync On</span>
-            </div>
-
-            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-violet-600 to-fuchsia-500 text-white flex items-center justify-center shadow-xs">
-              <Sparkles className="w-3.5 h-3.5" />
-            </div>
+            <span className="text-[11px] font-black tracking-wider uppercase text-[#0b4bb3]">
+              TESSERA EXPERIENCE
+            </span>
           </div>
-        </div>
-
-        {/* Mobile/Tablet Step Progress Bar */}
-        <div className="lg:hidden py-2.5 px-4 border-t border-violet-100/60 bg-white/60 flex justify-center">
-          <StepProgressBar
-            currentStep={step}
-            onStepClick={(targetStep) => {
-              setRetakeSlotIndex(null);
-              setStep(targetStep);
-            }}
-            canNavigateToReview={has6Photos}
-            canNavigateToFrame={has6Photos}
-          />
         </div>
       </header>
 
+      {/* Horizontal Stepper Bar */}
+      <div className="w-full px-4 sm:px-6 lg:px-8 pt-6 pb-2">
+        <StepProgressBar
+          currentStep={step}
+          onStepClick={(targetStep) => {
+            setRetakeSlotIndex(null);
+            setStep(targetStep);
+          }}
+          canNavigateToReview={has6Photos}
+          canNavigateToFrame={has6Photos}
+        />
+      </div>
+
       {/* Main Content Stage */}
-      <main className="flex-1 flex flex-col items-center justify-center w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10">
+      <main className="flex-1 flex flex-col items-center justify-center w-full px-4 sm:px-6 lg:px-8 py-6">
         {step === 'capture' && (
           <CameraCaptureStep
             onCaptureComplete={handleCaptureComplete}
@@ -249,14 +277,21 @@ export default function HexaCanvasBooth() {
             onSelectTemplate={(tpl) => {
               setCustomOverlayUrl(null);
               setSelectedTemplate(tpl);
+              setUploadedFinalFrame(null);
             }}
             customOverlayUrl={customOverlayUrl}
             onUploadCustomOverlay={handleCustomFrameUpload}
             frameDescription={frameDescription}
-            onChangeFrameDescription={setFrameDescription}
+            onChangeFrameDescription={(val) => {
+              setFrameDescription(val);
+              setUploadedFinalFrame(null);
+            }}
             uploadStatus={uploadStatus}
             uploadMessage={uploadMessage}
             driveFolderLink={driveFolderLink}
+            uploadedFinalFrame={uploadedFinalFrame}
+            isUploadingFinalFrame={isUploadingFinalFrame}
+            onUploadFinalFrame={uploadFinalFrameToDrive}
             onBackToReview={() => setStep('review')}
             onStartNewSession={handleStartNewSession}
           />
@@ -264,22 +299,10 @@ export default function HexaCanvasBooth() {
       </main>
 
       {/* Studio Footer */}
-      <footer className="w-full bg-white/80 backdrop-blur-md border-t border-violet-100/80 mt-10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
-          <div className="flex items-center gap-2">
-            <span className="font-black text-violet-700">TesseraStudio</span>
-            <span className="text-slate-300">|</span>
-            <span>© 2026 Official Tessera Archive System. All rights reserved.</span>
-          </div>
-
-          <div className="flex items-center gap-3 font-semibold text-slate-500">
-            <span className="inline-flex items-center gap-1">
-              <Heart className="w-3.5 h-3.5 text-pink-500" />
-              <span>Six-Tile Studio Experience</span>
-            </span>
-            <span className="text-slate-300">•</span>
-            <span>High-Speed 4R Print Ready</span>
-          </div>
+      <footer className="w-full bg-white border-t border-slate-200/80 mt-8">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] font-semibold text-slate-400">
+          <span>TESSERA STUDIO © 2026</span>
+          <span>6 foto. 1 cerita. Selamanya.</span>
         </div>
       </footer>
     </div>

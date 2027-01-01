@@ -13,9 +13,9 @@ interface StepProgressBarProps {
 }
 
 const STEPS: { key: PhotoboothStep; stepNum: number; label: string; shortLabel: string }[] = [
-  { key: 'capture', stepNum: 1, label: 'Ambil 6 Foto', shortLabel: 'Ambil Foto' },
-  { key: 'review', stepNum: 2, label: 'Review & Foto Ulang', shortLabel: 'Review' },
-  { key: 'frame', stepNum: 3, label: 'Pilih Frame & Download', shortLabel: 'Pilih Frame' },
+  { key: 'capture', stepNum: 1, label: 'Ambil foto', shortLabel: 'Ambil foto' },
+  { key: 'review', stepNum: 2, label: 'Review & foto ulang', shortLabel: 'Review' },
+  { key: 'frame', stepNum: 3, label: 'Pilih frame & simpan', shortLabel: 'Pilih frame' },
 ];
 
 export default function StepProgressBar({
@@ -45,8 +45,8 @@ export default function StepProgressBar({
   };
 
   return (
-    <nav aria-label="Tahapan Photobooth" className="flex items-center justify-center">
-      <ol className="inline-flex items-center gap-1 sm:gap-1.5 bg-slate-100/90 border border-violet-100/90 p-1.5 rounded-full shadow-inner">
+    <nav aria-label="Tahapan Photobooth" className="w-full max-w-4xl mx-auto">
+      <ol className="flex items-center justify-between gap-2 sm:gap-6">
         {STEPS.map((step, idx) => {
           const isCompleted = idx < currentIndex;
           const isCurrent = idx === currentIndex;
@@ -55,10 +55,10 @@ export default function StepProgressBar({
           return (
             <React.Fragment key={step.key}>
               {idx > 0 && (
-                <span
+                <div
                   aria-hidden="true"
-                  className={`hidden sm:inline-block w-1.5 h-1.5 rounded-full mx-0.5 transition-colors ${
-                    idx <= currentIndex ? 'bg-violet-400' : 'bg-slate-300'
+                  className={`hidden sm:block flex-1 h-[2px] rounded-full transition-colors ${
+                    idx <= currentIndex ? 'bg-[#0b4bb3]/30' : 'bg-slate-200'
                   }`}
                 />
               )}
@@ -68,28 +68,34 @@ export default function StepProgressBar({
                   type="button"
                   disabled={!isClickable}
                   onClick={() => isClickable && onStepClick?.(step.key)}
-                  className={`flex items-center gap-2 px-3 sm:px-4 py-1.5 rounded-full text-xs font-bold transition-all duration-200 ${
-                    isCurrent
-                      ? 'bg-white text-violet-700 shadow-sm border border-violet-200/80 ring-2 ring-violet-500/10'
-                      : isCompleted
-                      ? 'text-slate-700 hover:bg-white/60 hover:text-violet-700'
-                      : 'text-slate-400'
-                  } ${isClickable ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'}`}
+                  className={`flex items-center gap-2.5 py-1 transition-all ${
+                    isClickable ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
+                  }`}
                 >
                   <span
-                    className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-extrabold transition-all ${
+                    className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-black transition-all ${
                       isCompleted
-                        ? 'bg-emerald-500 text-white shadow-xs'
+                        ? 'bg-[#ffd400] text-[#0b4bb3] shadow-xs'
                         : isCurrent
-                        ? 'bg-gradient-to-br from-violet-600 to-fuchsia-500 text-white shadow-xs'
+                        ? 'bg-[#0b4bb3] text-white shadow-sm ring-4 ring-[#0b4bb3]/15'
                         : 'bg-slate-200/80 text-slate-500'
                     }`}
                   >
-                    {isCompleted ? <Check className="w-3 h-3 stroke-[3]" /> : step.stepNum}
+                    {isCompleted ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : step.stepNum}
                   </span>
 
-                  <span className="hidden md:inline whitespace-nowrap">{step.label}</span>
-                  <span className="md:hidden whitespace-nowrap">{step.shortLabel}</span>
+                  <span
+                    className={`text-xs sm:text-sm font-bold whitespace-nowrap transition-colors ${
+                      isCurrent
+                        ? 'text-[#0b4bb3]'
+                        : isCompleted
+                        ? 'text-slate-700 hover:text-[#0b4bb3]'
+                        : 'text-slate-400'
+                    }`}
+                  >
+                    <span className="hidden sm:inline">{step.label}</span>
+                    <span className="sm:hidden">{step.shortLabel}</span>
+                  </span>
                 </button>
               </li>
             </React.Fragment>

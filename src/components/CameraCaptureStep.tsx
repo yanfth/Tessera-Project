@@ -8,16 +8,10 @@ import {
   FlipHorizontal,
   Timer,
   RefreshCw,
-  Sparkles,
   ArrowLeft,
   Grid3X3,
-  Smile,
-  Heart,
-  Zap,
-  Stars,
-  CheckCircle2,
-  CloudUpload,
-  LayoutGrid,
+  Check,
+  XCircle,
 } from 'lucide-react';
 import { CapturedPhoto } from '@/types/photobooth';
 
@@ -29,31 +23,13 @@ interface CameraCaptureStepProps {
   onCancelRetake?: () => void;
 }
 
-const POSE_IDEAS = [
-  {
-    title: 'Senyum Hangat',
-    subtitle: 'Tatap langsung ke lensa',
-    icon: Smile,
-    badgeClass: 'bg-violet-100 text-violet-600 border-violet-200',
-  },
-  {
-    title: 'Peace & Heart',
-    subtitle: 'Gaya manis ala K-Studio',
-    icon: Heart,
-    badgeClass: 'bg-pink-100 text-pink-600 border-pink-200',
-  },
-  {
-    title: 'Ekspresi Lucu',
-    subtitle: 'Wink atau gaya kompak ceria',
-    icon: Zap,
-    badgeClass: 'bg-emerald-100 text-emerald-600 border-emerald-200',
-  },
-  {
-    title: 'Free Style',
-    subtitle: 'Gaya bebas penuh karakter',
-    icon: Stars,
-    badgeClass: 'bg-amber-100 text-amber-600 border-amber-200',
-  },
+const POSE_PROMPTS = [
+  'Lihat kamera. Jadilah dirimu sendiri!',
+  'Pose #2: Tunjukkan senyum terbaikmu!',
+  'Pose #3: Gaya bebas atau peace sign!',
+  'Pose #4: Ekspresi ceria & spontan!',
+  'Pose #5: Gaya kompak bareng teman!',
+  'Pose #6: Pose pamungkas yang ikonik!',
 ];
 
 export default function CameraCaptureStep({
@@ -66,6 +42,7 @@ export default function CameraCaptureStep({
   const isRetakeMode = retakeSlotIndex !== null && retakeSlotIndex !== undefined;
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const cancelRequestedRef = useRef<boolean>(false);
 
   // Camera & UI States
   const [hasCamera, setHasCamera] = useState<boolean>(false);
@@ -73,15 +50,16 @@ export default function CameraCaptureStep({
   const [isInitializingCamera, setIsInitializingCamera] = useState<boolean>(false);
   const [isMirrored, setIsMirrored] = useState<boolean>(true);
   const [timerSeconds, setTimerSeconds] = useState<number>(3);
-  const [showGrid, setShowGrid] = useState<boolean>(true);
-  const [softLight, setSoftLight] = useState<boolean>(true);
+  const [showGrid, setShowGrid] = useState<boolean>(false);
 
   // Capture session states
   const [isCapturing, setIsCapturing] = useState<boolean>(false);
   const [activeSlot, setActiveSlot] = useState<number | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [flashEffect, setFlashEffect] = useState<boolean>(false);
-  const [tempCapturedCount, setTempCapturedCount] = useState<number>(0);
+  const [liveSessionPhotos, setLiveSessionPhotos] = useState<(CapturedPhoto | null)[]>(
+    Array(6).fill(null)
+  );
 
   // 1. Helper Permintaan Stream Kamera
   const requestMediaStream = useCallback(async (): Promise<MediaStream> => {
@@ -159,6 +137,7 @@ export default function CameraCaptureStep({
 
     return () => {
       active = false;
+      cancelRequestedRef.current = true;
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((track) => track.stop());
         streamRef.current = null;
@@ -227,47 +206,60 @@ export default function CameraCaptureStep({
     });
   };
 
-  // Helper Countdown
-  const runCountdown = async (seconds: number) => {
+  // Helper Countdown dengan dukungan pembatalan sesi
+  const runCountdown = async (seconds: number): Promise<boolean> => {
     for (let s = seconds; s > 0; s--) {
+      if (cancelRequestedRef.current) {
+        setCountdown(null);
+        return false;
+      }
       setCountdown(s);
       await new Promise((r) => setTimeout(r, 1000));
+    }
+    if (cancelRequestedRef.current) {
+      setCountdown(null);
+      return false;
     }
     setCountdown(null);
     setFlashEffect(true);
     setTimeout(() => setFlashEffect(false), 220);
+    return true;
   };
 
   // 4. Mulai Sesi 6 Foto Otomatis Beruntun
   const handleStartCaptureSession = async () => {
     if (isCapturing || !hasCamera) return;
 
+    cancelRequestedRef.current = false;
     setIsCapturing(true);
-    setTempCapturedCount(0);
+    setLiveSessionPhotos(Array(6).fill(null));
     const sessionPhotos: CapturedPhoto[] = [];
 
     for (let i = 0; i < 6; i++) {
+      if (cancelRequestedRef.current) break;
+
       setActiveSlot(i);
-      await runCountdown(timerSeconds);
+      const completedCountdown = await runCountdown(timerSeconds);
+      if (!completedCountdown || cancelRequestedRef.current) break;
 
       try {
         const captured = await captureSingleFrame();
         sessionPhotos.push(captured);
-        setTempCapturedCount(sessionPhotos.length);
+        setLiveSessionPhotos((prev) => prev.map((item, idx) => (idx === i ? captured : item)));
       } catch (err) {
         console.error(`Gagal mengambil foto ke-${i + 1}:`, err);
       }
 
-      // Jeda antar jepretan agar pengguna siap berganti gaya
-      if (i < 5) {
-        await new Promise((r) => setTimeout(r, 800));
+      if (i < 5 && !cancelRequestedRef.current) {
+        await new Promise((r) => setTimeout(r, 750));
       }
     }
 
     setActiveSlot(null);
+    setCountdown(null);
     setIsCapturing(false);
 
-    if (sessionPhotos.length === 6) {
+    if (!cancelRequestedRef.current && sessionPhotos.length === 6) {
       onCaptureComplete(sessionPhotos);
     }
   };
@@ -276,10 +268,16 @@ export default function CameraCaptureStep({
   const handleStartSingleCapture = async () => {
     if (isCapturing || !hasCamera || retakeSlotIndex === null || retakeSlotIndex === undefined) return;
 
+    cancelRequestedRef.current = false;
     setIsCapturing(true);
     setActiveSlot(retakeSlotIndex);
 
-    await runCountdown(timerSeconds);
+    const completedCountdown = await runCountdown(timerSeconds);
+    if (!completedCountdown || cancelRequestedRef.current) {
+      setActiveSlot(null);
+      setIsCapturing(false);
+      return;
+    }
 
     try {
       const captured = await captureSingleFrame();
@@ -292,430 +290,372 @@ export default function CameraCaptureStep({
     }
   };
 
+  const handleCancelActiveSession = () => {
+    cancelRequestedRef.current = true;
+    setCountdown(null);
+    setActiveSlot(null);
+    setIsCapturing(false);
+    setLiveSessionPhotos(Array(6).fill(null));
+  };
+
   const existingCount = existingPhotos?.filter((p) => p !== null).length ?? 0;
+  const displayGridPhotos = isRetakeMode ? existingPhotos ?? Array(6).fill(null) : liveSessionPhotos;
+  const liveCapturedCount = liveSessionPhotos.filter((p) => p !== null).length;
 
   return (
-    <div className="flex flex-col items-center w-full max-w-4xl mx-auto">
+    <div className="flex flex-col w-full max-w-6xl mx-auto">
       {/* Header Judul Halaman */}
-      <div className="text-center mb-6 px-2">
-        {isRetakeMode ? (
-          <>
-            <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-amber-100/90 border border-amber-300/80 text-amber-800 text-xs font-bold mb-2.5 shadow-xs">
-              <RefreshCw className="w-3.5 h-3.5 text-amber-600" />
-              <span>Mode Foto Ulang • Pose #{retakeSlotIndex + 1}</span>
-            </div>
-            <h2 className="text-2xl sm:text-4xl font-black text-slate-900 tracking-tight">
-              Ambil{' '}
-              <span className="bg-gradient-to-r from-amber-600 via-orange-500 to-rose-500 bg-clip-text text-transparent">
-                1 Foto Pengganti
-              </span>
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-600 mt-1.5 max-w-lg mx-auto leading-relaxed">
-              Sistem hanya akan melakukan <strong>1 kali jepretan</strong> dan otomatis menggantikan
-              foto pada Pose #{retakeSlotIndex + 1}.
-            </p>
-            {onCancelRetake && (
-              <button
-                type="button"
-                onClick={onCancelRetake}
-                className="mt-3.5 inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 hover:text-violet-700 bg-white hover:bg-violet-50 border border-slate-200/90 px-4 py-2 rounded-full shadow-xs transition cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Batal & Kembali ke Review</span>
-              </button>
-            )}
-          </>
-        ) : (
-          <>
-            <h2 className="text-2xl sm:text-4xl font-black text-slate-900 tracking-tight">
-              Bersiap untuk{' '}
-              <span className="bg-gradient-to-r from-violet-600 via-fuchsia-600 to-pink-500 bg-clip-text text-transparent">
-                6 Foto Otomatis
-              </span>
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-500 mt-2 max-w-lg mx-auto leading-relaxed">
-              Atur timer yang nyaman, posisikan gaya terbaik Anda, lalu tekan tombol lingkaran
-              shutter di bawah.
-            </p>
-          </>
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+        <div>
+          <h2 className="text-2xl sm:text-4xl font-black text-[#0b4bb3] tracking-tight">
+            {isRetakeMode
+              ? `Foto Ulang Pose #${retakeSlotIndex + 1}`
+              : 'Smile! Saatnya ambil momen.'}
+          </h2>
+          <p className="text-xs sm:text-sm text-slate-500 mt-1.5 max-w-2xl">
+            {isRetakeMode
+              ? `Sistem akan mengambil 1 foto pengganti dengan jeda ${timerSeconds} detik dan langsung memperbarui Pose #${retakeSlotIndex + 1}.`
+              : `${timerSeconds} detik untuk setiap pose. Kamera akan mengambil enam foto secara otomatis setelah tombol shutter ditekan.`}
+          </p>
+        </div>
+
+        {isRetakeMode && onCancelRetake && (
+          <button
+            type="button"
+            onClick={onCancelRetake}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-xs font-extrabold text-[#0b4bb3] shadow-2xs transition cursor-pointer self-start sm:self-auto"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Batal & Kembali ke Review</span>
+          </button>
         )}
       </div>
 
-      {/* STUDIO CAMERA MONITOR FRAME */}
-      <div
-        className={`relative w-full bg-white p-3 sm:p-4 rounded-[32px] border transition-all duration-500 ${
-          softLight
-            ? 'border-violet-200/90 shadow-[0_20px_70px_rgba(139,92,246,0.22)] ring-4 ring-violet-100/80'
-            : 'border-slate-200/90 shadow-xl'
-        }`}
-      >
-        {/* Top Bezel Webcam Lens Dot */}
-        <div className="hidden sm:flex items-center justify-center gap-1.5 pb-2.5">
-          <span className="w-2 h-2 rounded-full bg-slate-300" />
-          <span className="w-6 h-1.5 rounded-full bg-slate-800" />
-          <span
-            className={`w-2 h-2 rounded-full ${
-              hasCamera ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'
-            }`}
-          />
-        </div>
-
-        {/* Inner Video Screen */}
-        <div className="relative w-full aspect-video sm:aspect-[16/10] bg-slate-900 rounded-2xl sm:rounded-[22px] overflow-hidden">
-          <video
-            ref={videoRef}
-            autoPlay
-            playsInline
-            muted
-            className={`w-full h-full object-cover transition-transform duration-300 ${
-              isMirrored ? 'scale-x-[-1]' : ''
-            }`}
-          />
-
-          {/* Soft Light Screen Vignette Glow */}
-          {softLight && hasCamera && (
-            <div className="pointer-events-none absolute inset-0 ring-inset ring-12 ring-white/15 rounded-[22px] z-10" />
-          )}
-
-          {/* Rule of Thirds Grid & Center Focus Reticle */}
-          {showGrid && hasCamera && (
-            <div className="pointer-events-none absolute inset-0 z-10">
-              {/* Vertical Lines */}
-              <div className="absolute top-0 bottom-0 left-1/3 w-px bg-white/25" />
-              <div className="absolute top-0 bottom-0 left-2/3 w-px bg-white/25" />
-              {/* Horizontal Lines */}
-              <div className="absolute left-0 right-0 top-1/3 h-px bg-white/25" />
-              <div className="absolute left-0 right-0 top-2/3 h-px bg-white/25" />
-
-              {/* Center Focus Target */}
-              <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center opacity-70">
-                <div className="w-6 h-6 border border-white/70 rounded-md" />
-                <div className="absolute w-1.5 h-1.5 bg-white rounded-full" />
-              </div>
-
-              {/* Viewfinder Corner Brackets */}
-              <div className="absolute top-5 left-5 w-5 h-5 border-t-2 border-l-2 border-white/60 rounded-tl-sm" />
-              <div className="absolute top-5 right-5 w-5 h-5 border-t-2 border-r-2 border-white/60 rounded-tr-sm" />
-              <div className="absolute bottom-14 left-5 w-5 h-5 border-b-2 border-l-2 border-white/60 rounded-bl-sm" />
-              <div className="absolute bottom-14 right-5 w-5 h-5 border-b-2 border-r-2 border-white/60 rounded-br-sm" />
-            </div>
-          )}
-
-          {/* Efek Flash Putih Saat Jepret */}
-          {flashEffect && <div className="absolute inset-0 bg-white z-40 animate-ping" />}
-
-          {/* Overlay jika Kamera Belum Terdeteksi atau Izin Ditolak */}
-          {!hasCamera && (
-            <div className="absolute inset-0 bg-slate-900/90 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center z-30">
-              <div className="w-16 h-16 rounded-2xl bg-rose-500/15 border border-rose-400/30 flex items-center justify-center text-rose-300 mb-3.5 shadow-inner">
-                <CameraOff className="w-8 h-8" />
-              </div>
-              <h3 className="text-base sm:text-lg font-extrabold text-white mb-1.5">
-                Kamera Belum Aktif
-              </h3>
-              <p className="text-xs text-slate-300 max-w-md mb-5 leading-relaxed">
-                {cameraError || 'Sedang menghubungkan ke perangkat kamera Anda...'}
-              </p>
-              <button
-                type="button"
-                onClick={handleManualRetryCamera}
-                disabled={isInitializingCamera}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-gradient-to-r from-violet-600 to-fuchsia-500 hover:from-violet-500 hover:to-fuchsia-400 disabled:opacity-50 text-white font-bold text-xs transition cursor-pointer shadow-lg shadow-violet-500/30"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isInitializingCamera ? 'animate-spin' : ''}`} />
-                {isInitializingCamera ? 'Menghubungkan...' : 'Izinkan & Coba Lagi'}
-              </button>
-            </div>
-          )}
-
-          {/* Overlay Countdown Besar Saat Sesi Berlangsung */}
-          {countdown !== null && (
-            <div className="absolute inset-0 bg-slate-950/45 backdrop-blur-[2px] flex flex-col items-center justify-center z-30">
-              <div
-                className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-full border text-xs font-extrabold mb-3 shadow-lg ${
-                  isRetakeMode
-                    ? 'bg-white/95 border-amber-300 text-amber-700'
-                    : 'bg-white/95 border-violet-200 text-violet-700'
-                }`}
-              >
-                <Camera className="w-3.5 h-3.5 animate-pulse" />
-                <span>
-                  {isRetakeMode
-                    ? `Mengambil Foto Ulang Pose #${(retakeSlotIndex ?? 0) + 1}`
-                    : `Mengambil Pose #${(activeSlot ?? 0) + 1} dari 6`}
-                </span>
-              </div>
-              <span className="text-8xl sm:text-9xl font-black text-white drop-shadow-[0_10px_30px_rgba(0,0,0,0.5)] animate-pulse">
-                {countdown}
-              </span>
-            </div>
-          )}
-
-          {/* Pojok Kiri Atas: Badge Status Kamera Live */}
-          <div className="absolute top-3.5 left-3.5 flex items-center gap-2 bg-white/90 backdrop-blur-md px-3.5 py-1.5 rounded-full border border-white/60 shadow-md text-xs z-20">
-            <span
-              className={`w-2 h-2 rounded-full ${
-                hasCamera ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'
+      {/* GRID UTAMA 2 KOLOM: Kiri Viewfinder + Kontrol Shutter, Kanan Grid 6 Slot */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* KOLOM KIRI (7 cols): VIEWFINDER KAMERA + TOMBOL SHUTTER & TIMER DI BAWAHNYA */}
+        <div className="lg:col-span-7 flex flex-col gap-4">
+          <div className="relative w-full aspect-[4/3] bg-slate-900 rounded-2xl overflow-hidden border border-slate-200 shadow-lg">
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              muted
+              className={`w-full h-full object-cover transition-transform duration-300 ${
+                isMirrored ? 'scale-x-[-1]' : ''
               }`}
             />
-            <span className="font-extrabold text-slate-800 tracking-wide text-[11px]">
-              {hasCamera ? 'KAMERA LIVE' : 'KAMERA MATI'}
-            </span>
-            <span className="hidden sm:inline text-slate-400">•</span>
-            <span className="hidden sm:inline text-[11px] font-semibold text-slate-500">
-              1080p FHD Studio
-            </span>
-          </div>
 
-          {/* Pojok Kanan Atas: Tombol Grid & Soft Light */}
-          <div className="absolute top-3.5 right-3.5 flex items-center gap-2 z-20">
-            <button
-              type="button"
-              onClick={() => setShowGrid(!showGrid)}
-              title="Tampilkan / Sembunyikan Garis Grid"
-              className={`p-2 rounded-full backdrop-blur-md border transition cursor-pointer shadow-md ${
-                showGrid
-                  ? 'bg-white/90 text-violet-700 border-white'
-                  : 'bg-slate-900/60 text-white/80 border-white/20 hover:bg-slate-900/80'
-              }`}
-            >
-              <Grid3X3 className="w-3.5 h-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSoftLight(!softLight)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full backdrop-blur-md border text-[11px] font-bold transition cursor-pointer shadow-md ${
-                softLight
-                  ? 'bg-white/90 text-violet-700 border-white'
-                  : 'bg-slate-900/60 text-white/80 border-white/20 hover:bg-slate-900/80'
-              }`}
-            >
-              <Sparkles className="w-3 h-3 text-fuchsia-500" />
-              <span>{softLight ? 'Soft Light On' : 'Soft Light Off'}</span>
-            </button>
-          </div>
-
-          {/* Pojok Kiri Bawah: Indikator Pose Saat Sesi Berjalan */}
-          <div className="absolute bottom-12 sm:bottom-14 left-3.5 z-20">
-            {isRetakeMode ? (
-              <div className="inline-flex items-center gap-2 bg-amber-500/95 backdrop-blur-md text-white px-3.5 py-1.5 rounded-full text-xs font-bold shadow-md">
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Target: Pose #{(retakeSlotIndex ?? 0) + 1}</span>
+            {/* Grid 3x3 Opsional */}
+            {showGrid && hasCamera && (
+              <div className="pointer-events-none absolute inset-0 z-10">
+                <div className="absolute top-0 bottom-0 left-1/3 w-px bg-white/25" />
+                <div className="absolute top-0 bottom-0 left-2/3 w-px bg-white/25" />
+                <div className="absolute left-0 right-0 top-1/3 h-px bg-white/25" />
+                <div className="absolute left-0 right-0 top-2/3 h-px bg-white/25" />
               </div>
-            ) : (
-              <div className="inline-flex items-center gap-2 bg-slate-900/75 backdrop-blur-md text-white px-3.5 py-1.5 rounded-full text-xs font-semibold border border-white/15">
-                <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                <span>
+            )}
+
+            {/* Efek Flash Putih Saat Jepret */}
+            {flashEffect && <div className="absolute inset-0 bg-white z-40 animate-ping" />}
+
+            {/* Overlay jika Kamera Belum Terdeteksi */}
+            {!hasCamera && (
+              <div className="absolute inset-0 bg-slate-900/90 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center z-30">
+                <div className="w-14 h-14 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center text-[#ffd400] mb-3">
+                  <CameraOff className="w-7 h-7" />
+                </div>
+                <h3 className="text-base font-extrabold text-white mb-1.5">Kamera Belum Aktif</h3>
+                <p className="text-xs text-slate-300 max-w-md mb-4 leading-relaxed">
+                  {cameraError || 'Sedang menghubungkan ke perangkat kamera Anda...'}
+                </p>
+                <button
+                  type="button"
+                  onClick={handleManualRetryCamera}
+                  disabled={isInitializingCamera}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#ffd400] hover:bg-[#f5c400] disabled:opacity-50 text-[#0b4bb3] font-black text-xs transition cursor-pointer shadow-md"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${isInitializingCamera ? 'animate-spin' : ''}`}
+                  />
+                  <span>{isInitializingCamera ? 'Menghubungkan...' : 'Izinkan & Coba Lagi'}</span>
+                </button>
+              </div>
+            )}
+
+            {/* Countdown Lingkaran Kuning Tengah (Sesuai Referensi) */}
+            {countdown !== null && (
+              <div className="absolute inset-0 bg-slate-950/20 flex items-center justify-center z-30">
+                <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-[#ffd400] text-[#0b4bb3] flex items-center justify-center text-5xl sm:text-6xl font-black shadow-2xl ring-8 ring-white/30 animate-pulse">
+                  {countdown}
+                </div>
+              </div>
+            )}
+
+            {/* Pill Pojok Kiri Atas: Status Foto */}
+            <div className="absolute top-3.5 left-3.5 flex items-center gap-2 bg-white/95 backdrop-blur-sm px-3.5 py-1.5 rounded-full shadow-md z-20">
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  hasCamera ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'
+                }`}
+              />
+              <span className="text-xs font-extrabold text-[#0b4bb3]">
+                {isRetakeMode
+                  ? `Foto ulang slot #${retakeSlotIndex + 1}`
+                  : isCapturing
+                  ? `Foto ke ${(activeSlot ?? 0) + 1} dari 6`
+                  : hasCamera
+                  ? 'Kamera Siap • 6 Pose'
+                  : 'Kamera Mati'}
+              </span>
+            </div>
+
+            {/* Tombol Grid & Cermin Pojok Kanan Atas */}
+            <div className="absolute top-3.5 right-3.5 flex items-center gap-1.5 z-20">
+              <button
+                type="button"
+                onClick={() => setShowGrid(!showGrid)}
+                title="Garis Bantu Grid"
+                className={`p-2 rounded-full backdrop-blur-sm transition cursor-pointer shadow-sm ${
+                  showGrid
+                    ? 'bg-[#0b4bb3] text-white'
+                    : 'bg-white/90 text-slate-700 hover:bg-white'
+                }`}
+              >
+                <Grid3X3 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsMirrored(!isMirrored)}
+                disabled={isCapturing}
+                title="Balik Cermin"
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-extrabold backdrop-blur-sm transition cursor-pointer shadow-sm ${
+                  isMirrored
+                    ? 'bg-white/95 text-[#0b4bb3]'
+                    : 'bg-slate-900/75 text-white hover:bg-slate-900'
+                }`}
+              >
+                <FlipHorizontal className="w-3.5 h-3.5" />
+                <span>{isMirrored ? 'Cermin ON' : 'Cermin OFF'}</span>
+              </button>
+            </div>
+
+            {/* Banner Instruksi Biru di Bawah Viewfinder */}
+            <div className="absolute bottom-3.5 left-3.5 right-3.5 z-20">
+              <div className="w-full py-2.5 px-4 rounded-xl bg-[#0b4bb3]/95 backdrop-blur-sm text-white text-center text-xs sm:text-sm font-bold shadow-lg">
+                {isRetakeMode
+                  ? `Tersenyum! Pengambilan 1 foto untuk Slot #${retakeSlotIndex + 1}`
+                  : isCapturing && activeSlot !== null
+                  ? POSE_PROMPTS[activeSlot] || POSE_PROMPTS[0]
+                  : POSE_PROMPTS[0]}
+              </div>
+            </div>
+          </div>
+
+          {/* PANEL KONTROL DI BAWAH PREVIEW KAMERA: SHUTTER LINGKARAN & MENU TIMER */}
+          <div className="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-4">
+            {/* Kiri: Menu Pilih Timer */}
+            <div className="flex flex-col items-center sm:items-start gap-1.5">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                <Timer className="w-3.5 h-3.5 text-[#0b4bb3]" />
+                <span>Pilih Timer</span>
+              </span>
+              <div className="inline-flex items-center bg-[#f5f8fc] border border-slate-200 rounded-xl p-1 gap-1">
+                {[2, 3, 5, 10].map((sec) => (
+                  <button
+                    key={sec}
+                    type="button"
+                    onClick={() => setTimerSeconds(sec)}
+                    disabled={isCapturing}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition cursor-pointer ${
+                      timerSeconds === sec
+                        ? 'bg-[#0b4bb3] text-white shadow-xs'
+                        : 'text-slate-600 hover:text-[#0b4bb3]'
+                    }`}
+                  >
+                    {sec}d
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Tengah: Tombol Lingkaran Shutter */}
+            <div className="flex items-center gap-3.5">
+              <button
+                type="button"
+                onClick={isRetakeMode ? handleStartSingleCapture : handleStartCaptureSession}
+                disabled={isCapturing || !hasCamera}
+                aria-label={
+                  isRetakeMode
+                    ? `Jepret Foto Ulang Slot #${(retakeSlotIndex ?? 0) + 1}`
+                    : 'Mulai 6 Foto Otomatis'
+                }
+                className={`group relative flex items-center justify-center w-16 h-16 sm:w-18 sm:h-18 rounded-full border-4 p-1 transition-all cursor-pointer ${
+                  isCapturing
+                    ? 'border-[#0b4bb3]/40 scale-95 opacity-80 cursor-not-allowed'
+                    : !hasCamera
+                    ? 'border-slate-300 opacity-50 cursor-not-allowed'
+                    : 'border-[#0b4bb3] hover:scale-105 active:scale-95 shadow-md shadow-[#0b4bb3]/20'
+                }`}
+              >
+                <div
+                  className={`w-full h-full rounded-full flex items-center justify-center transition-colors ${
+                    isCapturing
+                      ? 'bg-rose-500 text-white animate-pulse'
+                      : 'bg-[#ffd400] group-hover:bg-[#f5c400] text-[#0b4bb3]'
+                  }`}
+                >
+                  {isCapturing ? (
+                    <span className="text-xs font-black">
+                      {isRetakeMode ? '1/1' : `${(activeSlot ?? 0) + 1}/6`}
+                    </span>
+                  ) : (
+                    <Camera className="w-6 h-6 stroke-[2.3]" />
+                  )}
+                </div>
+              </button>
+
+              <div className="text-left">
+                <p className="text-xs sm:text-sm font-black text-[#0b4bb3]">
                   {isCapturing
-                    ? `Pose ${tempCapturedCount} dari 6 Foto Diambil`
-                    : `Siap Mengambil 6 Pose Otomatis`}
-                </span>
+                    ? isRetakeMode
+                      ? `Menjepret Pose #${(retakeSlotIndex ?? 0) + 1}...`
+                      : `Mengambil Pose ${(activeSlot ?? 0) + 1}/6...`
+                    : isRetakeMode
+                    ? `Jepret Slot #${(retakeSlotIndex ?? 0) + 1}`
+                    : 'Mulai 6 Foto'}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Jeda {timerSeconds} detik per pose
+                </p>
               </div>
+            </div>
+
+            {/* Kanan: Shortcut ke Review jika sudah punya 6 foto */}
+            <div className="flex items-center">
+              {existingCount === 6 && !isRetakeMode && !isCapturing ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const validPhotos = existingPhotos?.filter(
+                      (p): p is CapturedPhoto => p !== null
+                    );
+                    if (validPhotos && validPhotos.length === 6) {
+                      onCaptureComplete(validPhotos);
+                    }
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-[#eef4ff] hover:bg-[#dce8ff] text-[#0b4bb3] text-xs font-extrabold transition cursor-pointer"
+                >
+                  Ke Review →
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleManualRetryCamera}
+                  className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold transition cursor-pointer"
+                >
+                  Reset Kamera
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* KOLOM KANAN (5 cols): PANEL PROGRES 0 / 6 FOTO TERSIMPAN */}
+        <div className="lg:col-span-5 bg-white border border-slate-200/90 rounded-2xl p-5 shadow-xs flex flex-col justify-between h-full">
+          <div>
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-base sm:text-lg font-black text-[#0b4bb3]">
+                {isRetakeMode
+                  ? `Target: Slot #${(retakeSlotIndex ?? 0) + 1}`
+                  : `${liveCapturedCount} / 6 foto tersimpan`}
+              </h3>
+              <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-[#eef4ff] text-[#0b4bb3]">
+                Format 2 × 3
+              </span>
+            </div>
+
+            {/* Grid 2x3 Slot 01..06 */}
+            <div className="grid grid-cols-2 gap-3">
+              {[0, 1, 2, 3, 4, 5].map((idx) => {
+                const slotPhoto = displayGridPhotos[idx];
+                const isSlotActive = activeSlot === idx || (isRetakeMode && retakeSlotIndex === idx);
+                const slotLabel = String(idx + 1).padStart(2, '0');
+
+                return (
+                  <div
+                    key={idx}
+                    className={`relative aspect-[4/3] rounded-xl overflow-hidden flex items-center justify-center transition-all ${
+                      isSlotActive
+                        ? 'border-2 border-[#0b4bb3] bg-[#eef4ff]/60 ring-4 ring-[#0b4bb3]/10'
+                        : slotPhoto
+                        ? 'border border-slate-200 bg-slate-100'
+                        : 'border border-slate-200/70 bg-[#f5f8fc]'
+                    }`}
+                  >
+                    {slotPhoto ? (
+                      <>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={slotPhoto.dataUrl}
+                          alt={`Slot ${slotLabel}`}
+                          className="w-full h-full object-cover"
+                        />
+                        <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-md bg-white/90 text-[#0b4bb3] text-[10px] font-black shadow-2xs">
+                          {slotLabel}
+                        </span>
+                        {!(isRetakeMode && retakeSlotIndex === idx) && (
+                          <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[#0b4bb3] text-white flex items-center justify-center shadow-2xs">
+                            <Check className="w-3 h-3 stroke-[3]" />
+                          </span>
+                        )}
+                        {isRetakeMode && retakeSlotIndex === idx && (
+                          <span className="absolute bottom-1.5 right-1.5 px-2 py-0.5 rounded-md bg-[#ffd400] text-[#0b4bb3] text-[10px] font-black shadow-2xs">
+                            Diganti
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span
+                        className={`text-sm font-extrabold ${
+                          isSlotActive ? 'text-[#0b4bb3]' : 'text-slate-400'
+                        }`}
+                      >
+                        {slotLabel}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Tombol Batalkan Sesi di Bawah Grid */}
+          <div className="mt-4 pt-4 border-t border-slate-100">
+            {isCapturing ? (
+              <button
+                type="button"
+                onClick={handleCancelActiveSession}
+                className="w-full py-3 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-black tracking-wide uppercase transition cursor-pointer flex items-center justify-center gap-2"
+              >
+                <XCircle className="w-4 h-4" />
+                <span>Batalkan Sesi</span>
+              </button>
+            ) : isRetakeMode && onCancelRetake ? (
+              <button
+                type="button"
+                onClick={onCancelRetake}
+                className="w-full py-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[#0b4bb3] text-xs font-black tracking-wide uppercase transition cursor-pointer"
+              >
+                Batalkan Foto Ulang
+              </button>
+            ) : (
+              <p className="text-[11px] text-center text-slate-400 font-medium py-1.5">
+                Setelah 6 foto selesai, otomatis lanjut ke halaman Review.
+              </p>
             )}
           </div>
         </div>
-      </div>
-
-      {/* FLOATING CONTROL DOCK (Overlapping Bottom of Camera Monitor) */}
-      <div className="relative z-20 -mt-8 sm:-mt-11 w-[95%] max-w-3xl bg-white/95 backdrop-blur-xl border border-violet-100 rounded-[28px] p-5 sm:p-6 shadow-[0_20px_50px_rgba(109,40,217,0.12)]">
-        <div className="grid grid-cols-1 sm:grid-cols-3 items-center gap-6">
-          {/* KOLOM KIRI: PILIH TIMER */}
-          <div className="flex flex-col items-center sm:items-start gap-2">
-            <span className="text-[11px] font-extrabold text-slate-600 uppercase tracking-wider flex items-center gap-1.5">
-              <Timer className="w-3.5 h-3.5 text-violet-600" />
-              Pilih Timer
-            </span>
-
-            <div className="inline-flex items-center bg-slate-100/90 border border-slate-200/80 rounded-full p-1 text-xs">
-              {[2, 3, 5, 10].map((sec) => (
-                <button
-                  key={sec}
-                  type="button"
-                  onClick={() => setTimerSeconds(sec)}
-                  disabled={isCapturing}
-                  className={`px-3.5 py-1.5 rounded-full font-extrabold transition cursor-pointer ${
-                    timerSeconds === sec
-                      ? isRetakeMode
-                        ? 'bg-amber-500 text-white shadow-xs'
-                        : 'bg-white text-violet-700 shadow-xs border border-violet-200/60'
-                      : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  {sec}d
-                </button>
-              ))}
-            </div>
-
-            <span className="text-[11px] text-slate-400 font-medium">
-              Jeda waktu antar pengambilan foto
-            </span>
-          </div>
-
-          {/* KOLOM TENGAH: TOMBOL LINGKARAN SHUTTER */}
-          <div className="flex flex-col items-center justify-center -my-1">
-            <button
-              type="button"
-              onClick={isRetakeMode ? handleStartSingleCapture : handleStartCaptureSession}
-              disabled={isCapturing || !hasCamera}
-              aria-label={
-                isRetakeMode
-                  ? `Jepret Foto Ulang Pose #${(retakeSlotIndex ?? 0) + 1}`
-                  : 'Mulai 6 Foto Otomatis'
-              }
-              className={`group relative flex items-center justify-center w-20 h-20 rounded-full p-1.5 transition-all duration-200 cursor-pointer ${
-                isCapturing
-                  ? 'bg-violet-100 scale-95 opacity-80 cursor-not-allowed'
-                  : !hasCamera
-                  ? 'bg-slate-100 opacity-50 cursor-not-allowed'
-                  : isRetakeMode
-                  ? 'bg-gradient-to-tr from-amber-200 via-orange-100 to-rose-200 hover:scale-105 active:scale-95 shadow-lg shadow-amber-500/20'
-                  : 'bg-gradient-to-tr from-violet-200 via-fuchsia-100 to-pink-200 hover:scale-105 active:scale-95 shadow-lg shadow-violet-500/25'
-              }`}
-            >
-              <div
-                className={`w-full h-full rounded-full flex items-center justify-center border-[3px] transition-all ${
-                  isCapturing
-                    ? 'bg-rose-500 border-rose-300 text-white animate-pulse'
-                    : isRetakeMode
-                    ? 'bg-white border-amber-500 text-amber-600 group-hover:bg-amber-50'
-                    : 'bg-white border-violet-600 text-violet-700 group-hover:bg-violet-50'
-                }`}
-              >
-                {isCapturing ? (
-                  <span className="text-xs font-black">
-                    {isRetakeMode ? '1/1' : `${(activeSlot ?? 0) + 1}/6`}
-                  </span>
-                ) : (
-                  <Camera className="w-7 h-7 stroke-[2.2] group-hover:scale-110 transition-transform" />
-                )}
-              </div>
-            </button>
-
-            <span className="text-sm font-black text-slate-800 mt-2.5">
-              {isCapturing
-                ? isRetakeMode
-                  ? `Menjepret Pose #${(retakeSlotIndex ?? 0) + 1}...`
-                  : `Mengambil Pose ${(activeSlot ?? 0) + 1} dari 6...`
-                : isRetakeMode
-                ? `Jepret Pose #${(retakeSlotIndex ?? 0) + 1}`
-                : 'Mulai 6 Foto Otomatis'}
-            </span>
-            <span className="text-[11px] text-slate-400 font-medium mt-0.5">
-              Jeda pengambilan foto {timerSeconds} detik antar pose
-            </span>
-          </div>
-
-          {/* KOLOM KANAN: ORIENTASI LAYAR */}
-          <div className="flex flex-col items-center sm:items-end gap-2">
-            <span className="text-[11px] font-extrabold text-slate-600 uppercase tracking-wider flex items-center gap-1.5">
-              <FlipHorizontal className="w-3.5 h-3.5 text-violet-600" />
-              Orientasi Layar
-            </span>
-
-            <button
-              type="button"
-              onClick={() => setIsMirrored(!isMirrored)}
-              disabled={isCapturing}
-              className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-full border text-xs font-extrabold transition cursor-pointer ${
-                isMirrored
-                  ? 'bg-violet-100/80 border-violet-200 text-violet-700 shadow-2xs'
-                  : 'bg-slate-100 border-slate-200 text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <FlipHorizontal className="w-3.5 h-3.5" />
-              <span>{isMirrored ? 'Cermin: ON' : 'Cermin: OFF'}</span>
-            </button>
-
-            <span className="text-[11px] text-slate-400 font-medium">
-              Resolusi Cetak 4R (1200 × 1800 px)
-            </span>
-          </div>
-        </div>
-
-        {/* Bottom Bar Inside Control Dock */}
-        <div className="mt-5 pt-3.5 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2 text-slate-600">
-            <span
-              className={`w-2 h-2 rounded-full ${
-                hasCamera ? 'bg-violet-600' : 'bg-rose-500'
-              }`}
-            />
-            <span className="text-[11px] font-medium text-slate-500">
-              Perangkat:{' '}
-              <strong className="text-slate-800">
-                {hasCamera ? 'Tessera High-Res HD Cam (Default)' : 'Belum Terhubung'}
-              </strong>
-            </span>
-            <button
-              type="button"
-              onClick={handleManualRetryCamera}
-              className="text-[11px] font-bold text-violet-600 hover:text-violet-800 ml-1 cursor-pointer underline underline-offset-2"
-            >
-              Segarkan
-            </button>
-          </div>
-
-          {existingCount === 6 && !isRetakeMode && (
-            <button
-              type="button"
-              onClick={() => {
-                const validPhotos = existingPhotos?.filter(
-                  (p): p is CapturedPhoto => p !== null
-                );
-                if (validPhotos && validPhotos.length === 6) {
-                  onCaptureComplete(validPhotos);
-                }
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-pink-50 hover:bg-pink-100 text-pink-600 border border-pink-200/80 text-[11px] font-bold transition cursor-pointer"
-            >
-              <span>Lihat kembali 6 foto sesi sebelumnya →</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* INSPIRASI GAYA POSE STUDIO (4 Kartu) */}
-      {!isRetakeMode && (
-        <div className="w-full mt-7 grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-          {POSE_IDEAS.map((idea) => {
-            const Icon = idea.icon;
-            return (
-              <div
-                key={idea.title}
-                className="bg-white/90 border border-violet-100/80 rounded-2xl p-3.5 flex items-center gap-3 shadow-sm hover:shadow-md transition"
-              >
-                <div
-                  className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${idea.badgeClass}`}
-                >
-                  <Icon className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-extrabold text-slate-800 truncate">{idea.title}</p>
-                  <p className="text-[11px] text-slate-400 truncate">{idea.subtitle}</p>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* HIGHLIGHT FITUR BAWAH */}
-      <div className="mt-6 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-[11px] font-semibold text-slate-500">
-        <span className="inline-flex items-center gap-1.5">
-          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-          Pencahayaan Studio Terkalibrasi
-        </span>
-        <span className="text-slate-300 hidden sm:inline">•</span>
-        <span className="inline-flex items-center gap-1.5">
-          <LayoutGrid className="w-3.5 h-3.5 text-violet-500" />
-          Format Komposit 2×3 Grid (4R)
-        </span>
-        <span className="text-slate-300 hidden sm:inline">•</span>
-        <span className="inline-flex items-center gap-1.5">
-          <CloudUpload className="w-3.5 h-3.5 text-pink-500" />
-          Arsip Otomatis ke Cloud Studio
-        </span>
       </div>
     </div>
   );

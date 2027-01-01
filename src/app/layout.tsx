@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Tessera Studio • K-Photobooth Web System",
+  title: "TESSERA • Photobooth Studio",
   description: "6-Tile Instant Frame Compositor & Automated Google Drive Raw Archiver",
 };
 
@@ -23,7 +23,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="id"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col bg-[#fcfaff] text-slate-900 selection:bg-violet-200 selection:text-violet-900">
+      <body className="min-h-full flex flex-col bg-[#f5f8fc] text-slate-900 selection:bg-[#ffd400] selection:text-[#0b4bb3]">
         {children}
       </body>
     </html>

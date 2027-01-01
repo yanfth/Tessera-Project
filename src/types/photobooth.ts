@@ -5,5 +5,11 @@ export interface CapturedPhoto {
   dataUrl: string;
 }
 
-export type PhotoboothStep = 'capture' | 'review' | 'frame';
+export interface UploadedDriveFile {
+  id: string;
+  name: string;
+  webViewLink: string;
+  webContentLink?: string;
+}
 
+export type PhotoboothStep = 'capture' | 'review' | 'frame';
